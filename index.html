@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analizador de Quejas: Citas CAT</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800 p-4 md:p-8">
+    <div class="max-w-5xl mx-auto">
+        <!-- Header -->
+        <div class="flex items-center gap-3 mb-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <div class="p-3 bg-blue-100 text-blue-700 rounded-lg">
+                <i data-lucide="file-search" class="w-8 h-8"></i>
+            </div>
+            <div>
+                <h1 class="text-2xl font-bold text-slate-800">Analizador de Citas CAT</h1>
+                <p class="text-slate-500 text-sm">Detecta automáticamente sucursales que no aceptaron o respetaron citas.</p>
+            </div>
+        </div>
+
+        <!-- File Upload Area -->
+        <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 mb-8 transition-all hover:shadow-md" id="upload-section">
+            <h2 class="text-lg font-semibold mb-4 text-slate-800 flex items-center gap-2">
+                <i data-lucide="upload" class="w-5 h-5 text-blue-600"></i>
+                Sube tu base de datos (.csv)
+            </h2>
+            <div class="flex items-center justify-center w-full">
+                <label for="dropzone-file" class="flex flex-col items-center justify-center w-full h-40 border-2 border-slate-300 border-dashed rounded-xl cursor-pointer bg-slate-50 hover:bg-blue-50 hover:border-blue-300 transition-colors">
+                    <div class="flex flex-col items-center justify-center pt-5 pb-6">
+                        <i data-lucide="file-spreadsheet" class="w-10 h-10 text-slate-400 mb-3"></i>
+                        <p class="mb-2 text-sm text-slate-600"><span class="font-semibold text-blue-600">Haz clic para buscar tu archivo</span> o arrástralo aquí</p>
+                        <p class="text-xs text-slate-400">Solo archivos en formato CSV</p>
+                    </div>
+                    <input id="dropzone-file" type="file" class="hidden" accept=".csv" />
+                </label>
+            </div>
+        </div>
+
+        <!-- Results Section (Hidden by default) -->
+        <div id="results-container" class="hidden">
+            <div class="flex flex-col sm:flex-row sm:justify-between sm:items-end mb-4 gap-4">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-800">Vista Previa: Casos Detectados</h2>
+                    <p class="text-sm text-slate-500">Se muestran los folios donde <span class="font-bold text-red-500">NO</span> se aceptó la cita.</p>
+                </div>
+                <button id="download-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 px-5 rounded-xl flex items-center gap-2 transition-colors shadow-sm focus:ring-4 focus:ring-blue-200">
+                    <i data-lucide="download" class="w-5 h-5"></i>
+                    Descargar Excel (CSV)
+                </button>
+            </div>
+
+            <!-- Table -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="overflow-x-auto max-h-[500px]">
+                    <table class="w-full text-sm text-left text-slate-600">
+                        <thead class="text-xs text-slate-700 uppercase bg-slate-100 sticky top-0 z-10">
+                            <tr>
+                                <th class="px-6 py-4 whitespace-nowrap">Tienda / Sucursal</th>
+                                <th class="px-6 py-4 whitespace-nowrap">Nº de Caso</th>
+                                <th class="px-6 py-4 w-1/2">Extracto de Descripción</th>
+                                <th class="px-6 py-4 text-center">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-body">
+                            <!-- Rows will be inserted here dynamically -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <div class="mt-4 p-4 bg-green-50 text-green-800 rounded-xl border border-green-200 flex items-start gap-3">
+                <i data-lucide="check-circle-2" class="w-5 h-5 mt-0.5 flex-shrink-0"></i>
+                <p class="text-sm">
+                    <strong>¡Procesamiento exitoso!</strong> La nueva columna ha sido añadida a todos los registros. Haz clic en "Descargar Excel (CSV)" para obtener el archivo completo y subirlo a tu Google Drive.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Inicializar íconos de Lucide
+        lucide.createIcons();
+
+        let processedData = [];
+
+        // Lógica principal
+        document.getElementById('dropzone-file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            // Reiniciar UI
+            const tableBody = document.getElementById('table-body');
+            tableBody.innerHTML = '<tr><td colspan="4" class="px-6 py-8 text-center text-slate-500"><i data-lucide="loader-2" class="w-6 h-6 animate-spin mx-auto mb-2"></i> Procesando datos...</td></tr>';
+            lucide.createIcons();
+            document.getElementById('results-container').classList.remove('hidden');
+
+            // Procesar el CSV
+            Papa.parse(file, {
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    const data = results.data;
+                    processedData = [];
+                    let rejectedCount = 0;
+                    tableBody.innerHTML = ''; // Limpiar la tabla de carga
+
+                    data.forEach(row => {
+                        const keys = Object.keys(row);
+                        // Encontrar las columnas dinámicamente en caso de variaciones en el nombre
+                        const descKey = keys.find(k => k.toLowerCase().includes('descripci'));
+                        const casoKey = keys.find(k => k.toLowerCase().includes('caso') || k.toLowerCase().includes('número') || k.toLowerCase().includes('numero'));
+                        const tiendaKey = keys.find(k => k.toLowerCase().includes('tienda') || k.toLowerCase().includes('sucursal'));
+
+                        const desc = descKey ? row[descKey] : '';
+                        
+                        // Función para evaluar el rechazo de cita usando expresiones regulares
+                        const hasRejected = checkCATRefusal(desc);
+
+                        // Crear la nueva columna en el arreglo de datos
+                        row['Rechazó Cita CAT'] = hasRejected;
+                        processedData.push(row);
+
+                        // Si hay rechazo, añadirlo a la vista previa de la tabla
+                        if (hasRejected === 'SÍ') {
+                            rejectedCount++;
+                            const tr = document.createElement('tr');
+                            tr.className = 'border-b border-slate-100 hover:bg-slate-50 transition-colors';
+                            tr.innerHTML = `
+                                <td class="px-6 py-4 font-semibold text-slate-800">${tiendaKey ? row[tiendaKey] : 'N/D'}</td>
+                                <td class="px-6 py-4 text-slate-500">${casoKey ? row[casoKey] : 'N/D'}</td>
+                                <td class="px-6 py-4 text-xs leading-relaxed text-slate-600">${desc.length > 200 ? desc.substring(0, 200) + '...' : desc}</td>
+                                <td class="px-6 py-4 text-center">
+                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700 border border-red-200">
+                                        Rechazado
+                                    </span>
+                                </td>
+                            `;
+                            tableBody.appendChild(tr);
+                        }
+                    });
+
+                    if(rejectedCount === 0) {
+                        tableBody.innerHTML = '<tr><td colspan="4" class="px-6 py-8 text-center text-slate-500">No se detectaron casos donde explícitamente no se respetara una cita CAT.</td></tr>';
+                    }
+                },
+                error: function(err) {
+                    tableBody.innerHTML = '<tr><td colspan="4" class="px-6 py-8 text-center text-red-500">Hubo un error leyendo el archivo. Por favor verifica que sea un CSV válido.</td></tr>';
+                }
+            });
+        });
+
+        // Motor de palabras clave para detectar rechazo de citas
+        function checkCATRefusal(description) {
+            if (!description) return "NO";
+            const text = description.toLowerCase();
+            // Regex que busca variaciones de rechazo, ignorar citas o no atender
+            const regex = /(no\s+respet.*cita|no\s+acept.*cita|no\s+quis.*cita|rechaz.*cita|ignor.*cita|cita.*no.*respet|cita.*no.*acept|no\s+hicieron\s+v[aá]lida.*cita|no\s+le\s+vali.*cita|cita.*cat.*no|ten[ií]a\s+cita.*no|llevaba\s+cita.*no|sin\s+importar.*cita)/i;
+            return regex.test(text) ? "SÍ" : "NO";
+        }
+
+        // Descargar el nuevo CSV
+        document.getElementById('download-btn').addEventListener('click', () => {
+            if (processedData.length === 0) return;
+            
+            const csv = Papa.unparse(processedData);
+            // El BOM [0xEF, 0xBB, 0xBF] asegura que Excel / Sheets lea correctamente los acentos (UTF-8)
+            const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: 'text/csv;charset=utf-8;' }); 
+            const url = URL.createObjectURL(blob);
+            
+            const link = document.createElement('a');
+            link.setAttribute('href', url);
+            link.setAttribute('download', 'Reporte_Quejas_CAT_Procesado.csv');
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        });
+    </script>
+</body>
+</html>
